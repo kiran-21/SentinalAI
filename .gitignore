@@ -20,3 +20,9 @@ dist/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Raw datasets
+data/raw/*
+data/interim/*
+data/processed/*
+!data/raw/.gitkeep
