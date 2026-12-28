@@ -30,13 +30,13 @@ def build_historical_features(df):
     minute_summary["historical_total"] = (minute_summary
                                           .groupby(group_cols)["minute_total"].cumsum() - minute_summary["minute_total"])
 
-    minute_summary["historical_count"] = (
+    minute_summary["historical_currency_txn_count"] = (
          minute_summary.groupby(group_cols)["minute_count"].cumsum() - minute_summary["minute_count"]
     )
 
     minute_summary["historical_average_amount"] = (
     minute_summary["historical_total"]
-    / minute_summary["historical_count"]
+    / minute_summary["historical_currency_txn_count"]
     )
 
     df_features = pd.merge(
@@ -47,7 +47,8 @@ def build_historical_features(df):
             "Account",
             "Timestamp",
             "Payment Currency",
-            "historical_average_amount"
+            "historical_average_amount",
+            "historical_currency_txn_count"
         ]
     ],
     on=["From Bank", "Account","Payment Currency", "Timestamp"],
@@ -74,36 +75,61 @@ def build_historical_features(df):
     #
     # Aggregate outgoing transactions at each timestamp.
     # All payment currencies are included.
+    # Aggregate outgoing transactions across all currencies.
     velocity_summary = (
         df.groupby(["From Bank", "Account", "Timestamp"])
-            .agg(txn_count=("Amount Paid", "size")).reset_index())
-    
+        .agg(txn_count=("Amount Paid", "size"))
+        .reset_index()
+    )
+
+    # Sort transactions chronologically within each account.
     velocity_summary = velocity_summary.sort_values(
-    ["From Bank", "Account", "Timestamp"])
+        ["From Bank", "Account", "Timestamp"]
+    )
 
-    # Count transactions during the previous 60 minutes.
-    # Exclude transactions at the current timestamp to prevent leakage.
-    velocity_summary["txn_count_prev_60min"] = 0.0
+    # Calculate overall historical transaction count.
+    velocity_summary["historical_txn_count"] = (
+        velocity_summary.groupby(["From Bank", "Account"])["txn_count"].cumsum()
+        - velocity_summary["txn_count"]
+    )
 
-    for _, group in velocity_summary.groupby(["From Bank", "Account"]):
-        rolling_counts = (
-        group.set_index("Timestamp")["txn_count"]
+    # Calculate transaction count during the previous 60 minutes.
+    # Store the result separately to preserve historical_txn_count.
+    velocity_counts = (
+        velocity_summary
+        .set_index("Timestamp")
+        .groupby(["From Bank", "Account"], sort=False)["txn_count"]
         .rolling("60min", closed="left")
         .sum()
         .fillna(0)
+        .rename("txn_count_prev_60min")
+        .reset_index()
     )
 
-    velocity_summary.loc[
-        group.index, "txn_count_prev_60min"
-    ] = rolling_counts.to_numpy()
+    # Combine historical transaction count and velocity.
+    velocity_summary = pd.merge(
+        velocity_summary,
+        velocity_counts,
+        on=["From Bank", "Account", "Timestamp"],
+        how="left",
+        validate="one_to_one"
+    )
 
+    # Merge both features into the transaction-level DataFrame.
     df_features = pd.merge(
-    df_features,
-    velocity_summary[
-        ["From Bank", "Account", "Timestamp", "txn_count_prev_60min"]
-    ],
-    on=["From Bank", "Account", "Timestamp"],
-    how="left",
-    validate="many_to_one")
+        df_features,
+        velocity_summary[
+            [
+                "From Bank",
+                "Account",
+                "Timestamp",
+                "txn_count_prev_60min",
+                "historical_txn_count"
+            ]
+        ],
+        on=["From Bank", "Account", "Timestamp"],
+        how="left",
+        validate="many_to_one"
+    )
 
     return df_features
