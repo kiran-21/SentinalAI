@@ -81,11 +81,24 @@ def build_historical_features(df):
         .agg(txn_count=("Amount Paid", "size"))
         .reset_index()
     )
+      
+
+
 
     # Sort transactions chronologically within each account.
     velocity_summary = velocity_summary.sort_values(
         ["From Bank", "Account", "Timestamp"]
     )
+
+    # Retrieve the previous transaction timestamp for each account.
+    velocity_summary["previous_timestamp"] = (
+    velocity_summary.groupby(["From Bank", "Account"])["Timestamp"].shift(1)
+    )
+    
+    # Calculate elapsed time since the previous transaction in minutes.
+    velocity_summary["time_since_last_txn"] = (
+    velocity_summary["Timestamp"] - velocity_summary["previous_timestamp"]).dt.total_seconds() / 60  
+
 
     # Calculate overall historical transaction count.
     velocity_summary["historical_txn_count"] = (
@@ -106,6 +119,16 @@ def build_historical_features(df):
         .reset_index()
     )
 
+    velocity_counts_24h = (
+        velocity_summary
+            .set_index("Timestamp")
+            .groupby(["From Bank", "Account"], sort=False)["txn_count"]
+            .rolling("24h", closed="left")
+            .sum()
+            .fillna(0)
+            .rename("txn_count_prev_24h")
+            .reset_index())
+
     # Combine historical transaction count and velocity.
     velocity_summary = pd.merge(
         velocity_summary,
@@ -114,6 +137,13 @@ def build_historical_features(df):
         how="left",
         validate="one_to_one"
     )
+    velocity_summary = pd.merge(
+            velocity_summary,
+            velocity_counts_24h,
+            on=["From Bank", "Account", "Timestamp"],
+            how="left",
+            validate="one_to_one"
+        )
 
     # Merge both features into the transaction-level DataFrame.
     df_features = pd.merge(
@@ -124,7 +154,9 @@ def build_historical_features(df):
                 "Account",
                 "Timestamp",
                 "txn_count_prev_60min",
-                "historical_txn_count"
+                "historical_txn_count",
+                "time_since_last_txn",
+                "txn_count_prev_24h"
             ]
         ],
         on=["From Bank", "Account", "Timestamp"],

@@ -304,3 +304,63 @@ def test_historical_count_isolation():
     assert result["historical_currency_txn_count"].tolist() == [
         0, 0, 0, 1, 1, 0, 1
     ]
+
+def test_time_since_last_txn():
+
+    df = pd.DataFrame({
+        "Timestamp": pd.to_datetime([
+            "2022-09-01 09:00",
+            "2022-09-01 09:05",
+            "2022-09-01 09:10",
+            "2022-09-01 09:12",
+            "2022-09-01 09:12",
+            "2022-09-01 09:20",
+            "2022-09-01 09:45",
+            "2022-09-01 10:00"
+        ]),
+        "From Bank": [10, 20, 10, 10, 10, 10, 10, 20],
+        "Account": [
+            "A100", "A100", "A100", "A100",
+            "A100", "A200", "A100", "A100"
+        ],
+        "Payment Currency": [
+            "US Dollar", "US Dollar", "Euro",
+            "US Dollar", "Euro", "US Dollar",
+            "US Dollar", "US Dollar"
+        ],
+        "Amount Paid": [100, 200, 300, 400, 500, 600, 700, 800]
+    })
+
+    result = build_historical_features(df)
+
+def test_transaction_velocity_24h():
+
+    df = pd.DataFrame({
+        "Timestamp": pd.to_datetime([
+            "2022-09-01 09:00",
+            "2022-09-01 10:00",
+            "2022-09-01 15:00",
+            "2022-09-02 09:00",
+            "2022-09-02 09:00",
+            "2022-09-02 09:01",
+            "2022-09-02 10:01"
+        ]),
+        "From Bank": [10] * 7,
+        "Account": ["A100"] * 7,
+        "Payment Currency": [
+            "US Dollar",
+            "Euro",
+            "US Dollar",
+            "US Dollar",
+            "Euro",
+            "US Dollar",
+            "US Dollar"
+        ],
+        "Amount Paid": [100, 200, 300, 400, 500, 600, 700]
+    })
+
+    result = build_historical_features(df)
+
+    expected_counts = [0, 1, 2, 3, 3, 4, 4]
+
+    assert result["txn_count_prev_24h"].tolist() == expected_counts
